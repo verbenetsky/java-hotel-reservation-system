@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8">
+    <title>Dokumentacja serwera - System rezerwacji hotelu</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section class="cover">
+    <div class="cover-label">Dokumentacja techniczna</div>
+    <h1>System rezerwacji hotelu</h1>
+    <h2>Część serwerowa, baza danych i testy współbieżności</h2>
+    <div class="meta">
+        <p><strong>Technologia:</strong> Java 8, Java RMI, JDBC, H2, Maven, JUnit 5</p>
+        <p><strong>Moduł:</strong> hotel-server</p>
+        <p><strong>Data aktualizacji:</strong> 11 czerwca 2026</p>
+    </div>
+</section>
+
+<main>
+    <h1 id="wprowadzenie">1. Wprowadzenie</h1>
+    <p class="lead">
+        Serwer realizuje logikę systemu rezerwacji hotelowych. Udostępnia klientowi usługę RMI,
+        waliduje dane, obsługuje konta i rezerwacje oraz komunikuje się z bazą H2 przez JDBC.
+        Operacje podatne na wyścigi są chronione semaforami.
+    </p>
+
+    <div class="flow">
+        <div>Klient RMI</div><span>&rarr;</span>
+        <div>HotelServiceImpl</div><span>&rarr;</span>
+        <div>Klasy DAO</div><span>&rarr;</span>
+        <div>Baza H2</div>
+    </div>
+
+    <h2>1.1. Warstwy serwera</h2>
+    <table>
+        <thead><tr><th>Warstwa</th><th>Klasy</th><th>Odpowiedzialność</th></tr></thead>
+        <tbody>
+        <tr><td>Uruchomienie</td><td><code>Server</code></td><td>Start bazy, rejestru RMI i publikacja usługi.</td></tr>
+        <tr><td>Usługa</td><td><code>HotelServiceImpl</code></td><td>Walidacja, obsługa żądań i synchronizacja operacji zapisu.</td></tr>
+        <tr><td>Dostęp do danych</td><td><code>ClientDao</code>, <code>RoomDao</code>, <code>ReservationDao</code></td><td>Zapytania SQL i mapowanie wyników na obiekty.</td></tr>
+        <tr><td>Baza danych</td><td><code>DatabaseManager</code></td><td>Połączenia JDBC, tworzenie tabel i dane początkowe.</td></tr>
+        <tr><td>Typy wspólne</td><td><code>HotelService</code>, modele i enumy</td><td>Kontrakt RMI i dane przesyłane między klientem a serwerem.</td></tr>
+        </tbody>
+    </table>
+
+    <h2>1.2. Konfiguracja</h2>
+    <p>Domyślny adres bazy to <code>jdbc:h2:file:./hotel-db</code>. Serwer korzysta z użytkownika <code>sa</code> i pustego hasła.</p>
+    <div class="note">
+        Adres bazy można zmienić przez <code>-Dhotel.db.url=ADRES_JDBC</code>.
+        Port RMI można zmienić przez <code>-Dhotel.rmi.port=PORT</code>.
+        Domyślny port RMI to <code>1099</code>.
+    </div>
+
+    <h2>1.3. Struktura bazy</h2>
+    <table>
+        <thead><tr><th>Tabela</th><th>Najważniejsze kolumny</th><th>Przeznaczenie</th></tr></thead>
+        <tbody>
+        <tr><td><code>rooms</code></td><td>id, room_number, type, capacity, price</td><td>Dane 50 pokoi hotelowych.</td></tr>
+        <tr><td><code>clients</code></td><td>id, name, email, password_hash</td><td>Konta klientów; e-mail jest unikalny.</td></tr>
+        <tr><td><code>reservations</code></td><td>id, client_id, room_id, date_from, date_to, status</td><td>Rezerwacje połączone kluczami obcymi z klientem i pokojem.</td></tr>
+        </tbody>
+    </table>
+
+    <h1 class="page-break" id="server">2. Klasa Server</h1>
+    <p>Klasa <code>Server</code> jest punktem startowym części serwerowej.</p>
+    <table>
+        <thead><tr><th>Etap</th><th>Działanie</th></tr></thead>
+        <tbody>
+        <tr><td>1</td><td><code>DatabaseManager.initDatabase()</code> przygotowuje tabele i przykładowe pokoje.</td></tr>
+        <tr><td>2</td><td><code>LocateRegistry.createRegistry(RMI_PORT)</code> uruchamia rejestr RMI.</td></tr>
+        <tr><td>3</td><td>Tworzona jest jedna instancja <code>HotelServiceImpl</code>.</td></tr>
+        <tr><td>4</td><td><code>registry.rebind("HotelService", service)</code> publikuje usługę.</td></tr>
+        <tr><td>5</td><td>Serwer wypisuje informację o uruchomieniu albo stos błędu.</td></tr>
+        </tbody>
+    </table>
+    <p>
+        Wszystkie żądania klientów podłączonych do tego procesu trafiają do opublikowanej instancji usługi,
+        dlatego jej semafory koordynują współbieżne wywołania RMI.
+    </p>
+
+    <h1 class="page-break" id="service">3. Klasa HotelServiceImpl</h1>
+    <p>
+        Klasa implementuje interfejs <code>HotelService</code> i dziedziczy po
+        <code>UnicastRemoteObject</code>. Konstruktor tworzy obiekty <code>RoomDao</code>,
+        <code>ClientDao</code> i <code>ReservationDao</code>.
+    </p>
+
+    <h2>3.1. Semafory i ochrona przed race condition</h2>
+    <p>
+        Usługa posiada trzy prywatne semafory. Każdy ma jeden permit i włączoną politykę fair:
+        <code>new Semaphore(1, true)</code>. Wątek zawsze zwalnia permit w bloku <code>finally</code>.
+    </p>
+    <table>
+        <thead><tr><th>Semafor</th><th>Chronione metody</th><th>Cel</th></tr></thead>
+        <tbody>
+        <tr>
+            <td><code>reservationSemaphore</code></td>
+            <td><code>makeReservation</code></td>
+            <td>Łączy sprawdzenie istnienia pokoju, kontrolę dostępności i zapis rezerwacji w jedną sekcję krytyczną.</td>
+        </tr>
+        <tr>
+            <td><code>reservationStatusSemaphore</code></td>
+            <td><code>confirmReservation</code>, <code>rejectReservation</code>, <code>cancelReservation</code></td>
+            <td>Serializuje konkurujące zmiany statusu tej samej rezerwacji.</td>
+        </tr>
+        <tr>
+            <td><code>clientRegisterSemaphore</code></td>
+            <td><code>registerClient</code></td>
+            <td>Chroni sekwencję sprawdzenia e-maila i utworzenia konta przed równoległą rejestracją.</td>
+        </tr>
+        </tbody>
+    </table>
+    <div class="note">
+        Semafory działają w obrębie jednej instancji <code>HotelServiceImpl</code>. Standardowy
+        <code>Server.main</code> publikuje jedną instancję, więc wszystkie żądania tego serwera korzystają
+        z tych samych blokad.
+    </div>
+    <div class="warning">
+        Gdyby uruchomiono kilka niezależnych procesów serwera korzystających z tej samej bazy,
+        każdy proces miałby własne semafory. Taki wariant wymagałby dodatkowej synchronizacji na poziomie bazy.
+    </div>
+
+    <h2>3.2. Obsługa przerwania</h2>
+    <p>
+        Jeżeli oczekiwanie na permit zostanie przerwane, metoda przywraca flagę przerwania przez
+        <code>Thread.currentThread().interrupt()</code> i zgłasza <code>RemoteException</code>
+        z komunikatem właściwym dla wykonywanej operacji.
+    </p>
+
+    <h2>3.3. Operacje na pokojach i rezerwacjach</h2>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th><th>Wynik</th></tr></thead>
+        <tbody>
+        <tr><td><code>getAllRooms()</code></td><td>Pobiera wszystkie pokoje przez <code>RoomDao</code>.</td><td>Lista sortowana po numerze pokoju.</td></tr>
+        <tr><td><code>getAvailableRooms(from, to)</code></td><td>Waliduje daty i pobiera pokoje bez aktywnej kolizji.</td><td>Lista dostępnych pokoi.</td></tr>
+        <tr><td><code>makeReservation(clientId, roomId, from, to)</code></td><td>W sekcji chronionej semaforem sprawdza pokój i dostępność, następnie zapisuje rezerwację.</td><td><code>true</code> po zapisie, <code>false</code> przy kolizji.</td></tr>
+        <tr><td><code>getClientsReservations(clientId)</code></td><td>Pobiera rezerwacje wskazanego klienta.</td><td>Lista sortowana według daty rozpoczęcia.</td></tr>
+        <tr><td><code>getPendingReservations()</code></td><td>Pobiera rezerwacje o statusie <code>PENDING</code>.</td><td>Lista dla administratora.</td></tr>
+        <tr><td><code>confirmReservation(id)</code></td><td>Próbuje zmienić <code>PENDING</code> na <code>CONFIRMED</code>.</td><td>Czy rekord został zmieniony.</td></tr>
+        <tr><td><code>rejectReservation(id)</code></td><td>Próbuje zmienić <code>PENDING</code> na <code>REJECTED</code>.</td><td>Czy rekord został zmieniony.</td></tr>
+        <tr><td><code>cancelReservation(id)</code></td><td>Próbuje zmienić <code>PENDING</code> lub <code>CONFIRMED</code> na <code>CANCELLED</code>.</td><td>Czy rekord został zmieniony.</td></tr>
+        </tbody>
+    </table>
+
+    <h2>3.4. Konta użytkowników</h2>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th><th>Szczegóły</th></tr></thead>
+        <tbody>
+        <tr><td><code>registerClient(name, email, password)</code></td><td>Waliduje dane i rejestruje klienta w sekcji chronionej semaforem.</td><td>Imię i e-mail są przycinane metodą <code>trim()</code>.</td></tr>
+        <tr><td><code>loginClient(email, password)</code></td><td>Waliduje dane i porównuje skrót hasła przez <code>ClientDao</code>.</td><td>Niepoprawne dane powodują <code>RemoteException</code>.</td></tr>
+        <tr><td><code>verifyAdmin(login, password)</code></td><td>Porównuje dane ze stałymi zapisanymi w klasie.</td><td>Aktualne dane: <code>admin</code> / <code>admin</code>.</td></tr>
+        </tbody>
+    </table>
+
+    <h2>3.5. Walidacja</h2>
+    <table>
+        <thead><tr><th>Metoda</th><th>Reguły</th></tr></thead>
+        <tbody>
+        <tr><td><code>validateDates(from, to)</code></td><td>Daty nie mogą być puste; początek nie może być w przeszłości i musi być wcześniejszy od końca.</td></tr>
+        <tr><td><code>validateClientData(name, email, password)</code></td><td>Imię nie może być puste, następnie uruchamiana jest walidacja danych logowania.</td></tr>
+        <tr><td><code>validateLoginData(email, password)</code></td><td>E-mail nie może być pusty i musi zawierać <code>@</code>; hasło nie może być puste.</td></tr>
+        </tbody>
+    </table>
+
+    <h1 class="page-break" id="clientdao">4. Klasa ClientDao</h1>
+    <p>
+        Klasa obsługuje tabelę <code>clients</code>. Zapytania z wartościami użytkownika korzystają
+        z <code>PreparedStatement</code>.
+    </p>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th><th>Wynik</th></tr></thead>
+        <tbody>
+        <tr><td><code>registerClient(name, email, password)</code></td><td>Wyszukuje konto po e-mailu. Jeżeli nie istnieje, zapisuje nowe konto ze skrótem hasła.</td><td><code>Client</code> albo wyjątek o istniejącym koncie.</td></tr>
+        <tr><td><code>loginClient(email, password)</code></td><td>Odczytuje konto i porównuje zapisany skrót ze skrótem podanego hasła.</td><td><code>Client</code> albo <code>null</code>.</td></tr>
+        <tr><td><code>getClientByEmail(connection, email)</code></td><td>Odczytuje ID, nazwę, e-mail i skrót hasła.</td><td>Wewnętrzny <code>ClientRow</code> albo <code>null</code>.</td></tr>
+        <tr><td><code>insertClient(connection, ...)</code></td><td>Dodaje konto i pobiera automatycznie wygenerowane ID.</td><td>Nowy obiekt <code>Client</code>.</td></tr>
+        <tr><td><code>hashPassword(password)</code></td><td>Oblicza SHA-256 i koduje wynik jako Base64.</td><td>Tekstowy skrót hasła.</td></tr>
+        </tbody>
+    </table>
+    <div class="warning">
+        SHA-256 bez indywidualnej soli jest rozwiązaniem edukacyjnym. System produkcyjny powinien używać
+        algorytmu przeznaczonego do haseł, np. Argon2, bcrypt lub PBKDF2.
+    </div>
+
+    <h1 class="page-break" id="roomdao">5. Klasa RoomDao</h1>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th></tr></thead>
+        <tbody>
+        <tr><td><code>getAllRooms()</code></td><td>Odczytuje wszystkie pokoje i sortuje je po <code>room_number</code>.</td></tr>
+        <tr><td><code>getAvailableRooms(from, to)</code></td><td>Pomija pokoje z nakładającą się rezerwacją <code>PENDING</code> lub <code>CONFIRMED</code>.</td></tr>
+        <tr><td><code>getRoomById(roomId)</code></td><td>Zwraca wskazany pokój albo <code>null</code>, jeżeli ID nie istnieje.</td></tr>
+        <tr><td><code>mapRoom(resultSet)</code></td><td>Mapuje rekord SQL na obiekt <code>Room</code> i tekst typu na <code>RoomType</code>.</td></tr>
+        </tbody>
+    </table>
+    <p>
+        Terminy kolidują, gdy istniejąca rezerwacja zaczyna się przed końcem nowego zakresu
+        i kończy się po jego początku. Pobyt kończący się w dniu rozpoczęcia kolejnego pobytu nie koliduje.
+    </p>
+
+    <h1 class="page-break" id="reservationdao">6. Klasa ReservationDao</h1>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th><th>Wynik</th></tr></thead>
+        <tbody>
+        <tr><td><code>isRoomAvailable(roomId, from, to)</code></td><td>Liczy nakładające się rezerwacje <code>PENDING</code> i <code>CONFIRMED</code>.</td><td><code>true</code>, gdy liczba kolizji wynosi zero.</td></tr>
+        <tr><td><code>createReservation(clientId, roomId, from, to)</code></td><td>Dodaje rezerwację ze statusem <code>PENDING</code>.</td><td>Nowy rekord w bazie.</td></tr>
+        <tr><td><code>getClientsReservations(clientId)</code></td><td>Pobiera rezerwacje klienta według daty rozpoczęcia.</td><td>Lista <code>Reservation</code>.</td></tr>
+        <tr><td><code>getPendingReservations()</code></td><td>Pobiera wszystkie oczekujące rezerwacje.</td><td>Lista <code>Reservation</code>.</td></tr>
+        <tr><td><code>confirmReservation(id)</code></td><td>Aktualizuje wyłącznie rekord w stanie <code>PENDING</code>.</td><td><code>true</code>, jeżeli zmieniono rekord.</td></tr>
+        <tr><td><code>rejectReservation(id)</code></td><td>Aktualizuje wyłącznie rekord w stanie <code>PENDING</code>.</td><td><code>true</code>, jeżeli zmieniono rekord.</td></tr>
+        <tr><td><code>cancelReservation(id)</code></td><td>Aktualizuje rekord <code>PENDING</code> lub <code>CONFIRMED</code>.</td><td><code>true</code>, jeżeli zmieniono rekord.</td></tr>
+        <tr><td><code>mapReservation(resultSet)</code></td><td>Mapuje rekord SQL, daty i status na obiekt <code>Reservation</code>.</td><td>Gotowy model domenowy.</td></tr>
+        </tbody>
+    </table>
+
+    <h1 class="page-break" id="database">7. Klasa DatabaseManager</h1>
+    <table>
+        <thead><tr><th>Metoda</th><th>Działanie</th></tr></thead>
+        <tbody>
+        <tr><td><code>getConnection()</code></td><td>Otwiera nowe połączenie JDBC do skonfigurowanej bazy H2.</td></tr>
+        <tr><td><code>initDatabase()</code></td><td>Tworzy brakujące tabele, zapewnia obecność kolumny <code>password_hash</code> i dodaje pokoje.</td></tr>
+        <tr><td><code>insertExampleRooms(statement)</code></td><td>Przechodzi po liście 50 pokoi i dodaje numer tylko wtedy, gdy nie ma go jeszcze w tabeli.</td></tr>
+        </tbody>
+    </table>
+    <h2>7.1. Ograniczenia i relacje</h2>
+    <ul>
+        <li><code>clients.email</code> ma ograniczenie <code>UNIQUE</code>.</li>
+        <li><code>reservations.client_id</code> wskazuje istniejący rekord <code>clients</code>.</li>
+        <li><code>reservations.room_id</code> wskazuje istniejący rekord <code>rooms</code>.</li>
+        <li>Wszystkie wymagane pola tabel mają ograniczenie <code>NOT NULL</code>.</li>
+    </ul>
+
+    <h1 class="page-break" id="przeplyw">8. Przepływy operacji</h1>
+    <h2>8.1. Tworzenie rezerwacji</h2>
+    <ol>
+        <li>Klient wywołuje <code>makeReservation</code> przez RMI.</li>
+        <li>Usługa waliduje zakres dat.</li>
+        <li>Wątek pobiera permit z <code>reservationSemaphore</code>.</li>
+        <li><code>RoomDao.getRoomById</code> sprawdza istnienie pokoju.</li>
+        <li><code>ReservationDao.isRoomAvailable</code> sprawdza kolizje.</li>
+        <li><code>ReservationDao.createReservation</code> zapisuje rekord <code>PENDING</code>.</li>
+        <li>Blok <code>finally</code> zwalnia permit.</li>
+    </ol>
+
+    <h2>8.2. Zmiana statusu</h2>
+    <ol>
+        <li>Wątek pobiera permit z <code>reservationStatusSemaphore</code>.</li>
+        <li>DAO wykonuje warunkowe polecenie <code>UPDATE</code>.</li>
+        <li>Zmiana jest możliwa tylko ze statusów dozwolonych przez zapytanie SQL.</li>
+        <li>Permit jest zwalniany w bloku <code>finally</code>.</li>
+    </ol>
+
+    <h2>8.3. Rejestracja klienta</h2>
+    <ol>
+        <li>Usługa waliduje nazwę, e-mail i hasło.</li>
+        <li>Wątek pobiera permit z <code>clientRegisterSemaphore</code>.</li>
+        <li><code>ClientDao</code> sprawdza, czy e-mail istnieje.</li>
+        <li>Nowe konto jest zapisywane ze skrótem hasła.</li>
+        <li>Permit jest zwalniany niezależnie od wyniku operacji.</li>
+    </ol>
+
+    <h1 class="page-break" id="testy">9. Testy automatyczne</h1>
+    <p>
+        Moduł <code>hotel-server</code> korzysta z JUnit 5.11.4 i Maven Surefire 3.5.2.
+        Testy używają oddzielnej bazy H2 w pamięci, dzięki czemu nie modyfikują pliku <code>hotel-db.mv.db</code>.
+    </p>
+    <table>
+        <thead><tr><th>Klasa testowa</th><th>Zakres</th></tr></thead>
+        <tbody>
+        <tr><td><code>ClientDaoTest</code></td><td>Rejestracja, logowanie, błędne hasło, nieznany e-mail, duplikaty i przechowywanie skrótu.</td></tr>
+        <tr><td><code>DatabaseManagerTest</code></td><td>Wielokrotna inicjalizacja i brak powielania przykładowych pokoi.</td></tr>
+        <tr><td><code>ReservationDaoTest</code></td><td>Wszystkie warianty kolizji dat, granice pobytów, filtrowanie, sortowanie i przejścia statusów.</td></tr>
+        <tr><td><code>HotelServiceImplTest</code></td><td>Walidacja, pokoje, rezerwacje, konta, administrator oraz obsługa błędów.</td></tr>
+        <tr><td><code>HotelServiceConcurrencyTest</code></td><td>Wyścigi rezerwacji, rejestracji i zmian statusu oraz właściwości trzech semaforów.</td></tr>
+        </tbody>
+    </table>
+
+    <h2>9.1. Scenariusze współbieżności</h2>
+    <ul>
+        <li>32 i 40 jednoczesnych prób rezerwacji tego samego pokoju i terminu: dokładnie jedna może wygrać.</li>
+        <li>Powtarzane testy dużej liczby żądań, aby ograniczyć przypadkowe przejście zależne od harmonogramu wątków.</li>
+        <li>Równoległe, nienakładające się rezerwacje tego samego pokoju powinny zostać zapisane.</li>
+        <li>Równoległe rezerwacje różnych pokoi nie mogą powodować utraty danych.</li>
+        <li>Równoległa rejestracja tego samego e-maila tworzy jedno konto.</li>
+        <li>Konkurujące potwierdzenie i odrzucenie mają jednego zwycięzcę.</li>
+        <li>Mieszane potwierdzenie, odrzucenie i anulowanie mogą prowadzić wyłącznie do dozwolonych stanów.</li>
+        <li>Sprawdzane jest, że każdy semafor jest uczciwy i posiada dokładnie jeden permit.</li>
+    </ul>
+    <div class="note">
+        Aktualny pełny przebieg: <strong>92 wykonania testów, 0 błędów, 0 niepowodzeń, 0 pominiętych</strong>.
+    </div>
+
+    <h1 class="page-break" id="uruchomienie">10. Budowanie i uruchamianie</h1>
+    <p>Projekt wymaga Javy 8 lub nowszej oraz Mavena.</p>
+    <h2>10.1. Testy</h2>
+    <p>W katalogu głównym projektu:</p>
+    <p><code>mvn clean test</code></p>
+
+    <h2>10.2. Budowanie</h2>
+    <p><code>mvn clean package</code></p>
+
+    <h2>10.3. Start serwera</h2>
+    <ol>
+        <li>Uruchomić metodę <code>Server.main</code>.</li>
+        <li>Poczekać na komunikat <code>RMI server is running on port 1099.</code></li>
+        <li>Uruchomić aplikację kliencką.</li>
+    </ol>
+
+    <h2>10.4. Podsumowanie</h2>
+    <p>
+        Serwer centralizuje reguły systemu, dostęp do bazy i kontrolę współbieżności.
+        Jedna opublikowana usługa RMI wykorzystuje osobne semafory dla rezerwacji, zmian statusów
+        i rejestracji klientów. Klasy DAO odpowiadają za SQL, a zestaw testów sprawdza zarówno
+        zwykłe scenariusze biznesowe, jak i ryzyko race condition.
+    </p>
+</main>
+</body>
+</html>

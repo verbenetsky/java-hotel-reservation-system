@@ -1,0 +1,287 @@
+@page {
+    size: A4;
+    margin: 17mm 15mm 18mm;
+}
+
+:root {
+    --navy: #17324d;
+    --blue: #1f6f8b;
+    --light-blue: #eaf4f7;
+    --gold: #d6a84b;
+    --ink: #263442;
+    --muted: #617181;
+    --line: #d9e2e8;
+    --paper: #ffffff;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    font-family: "Segoe UI", Arial, sans-serif;
+    color: var(--ink);
+    font-size: 10.2pt;
+    line-height: 1.48;
+    background: #eef2f5;
+}
+
+body {
+    width: 210mm;
+    margin: 0 auto;
+    background: var(--paper);
+}
+
+.page {
+    padding: 0;
+}
+
+.cover {
+    min-height: 258mm;
+    padding: 30mm 20mm 20mm;
+    color: white;
+    background:
+        linear-gradient(145deg, rgba(23, 50, 77, 0.97), rgba(31, 111, 139, 0.92)),
+        radial-gradient(circle at 85% 15%, #ffffff 0 2%, transparent 2.2%);
+    position: relative;
+    page-break-after: always;
+}
+
+.cover::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 72mm;
+    height: 72mm;
+    border-top: 2px solid rgba(255, 255, 255, 0.22);
+    border-left: 2px solid rgba(255, 255, 255, 0.22);
+}
+
+.cover-label {
+    display: inline-block;
+    padding: 5px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 20px;
+    font-size: 9pt;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+}
+
+.cover h1 {
+    max-width: 145mm;
+    margin: 34mm 0 7mm;
+    padding-bottom: 0;
+    border-bottom: 0;
+    color: white;
+    font-size: 32pt;
+    line-height: 1.08;
+    letter-spacing: -0.5px;
+}
+
+.cover h2 {
+    margin: 0;
+    color: #d8edf4;
+    font-size: 15pt;
+    font-weight: 400;
+}
+
+.cover .meta {
+    position: absolute;
+    left: 20mm;
+    bottom: 24mm;
+    color: #d8edf4;
+}
+
+main {
+    padding: 0;
+}
+
+h1, h2, h3 {
+    color: var(--navy);
+    break-after: avoid-page;
+}
+
+h1 {
+    margin: 0 0 7mm;
+    padding-bottom: 3mm;
+    border-bottom: 3px solid var(--gold);
+    font-size: 23pt;
+}
+
+h2 {
+    margin: 9mm 0 3mm;
+    padding-left: 4mm;
+    border-left: 4px solid var(--blue);
+    font-size: 16pt;
+}
+
+h3 {
+    margin: 6mm 0 2mm;
+    font-size: 12.5pt;
+}
+
+p {
+    margin: 0 0 3mm;
+}
+
+ul, ol {
+    margin: 2mm 0 4mm 6mm;
+    padding-left: 5mm;
+}
+
+li {
+    margin-bottom: 1.2mm;
+}
+
+.content-page {
+    padding: 0;
+}
+
+.lead {
+    color: #405466;
+    font-size: 11.5pt;
+}
+
+.note, .warning {
+    margin: 4mm 0;
+    padding: 4mm 5mm;
+    border-radius: 3px;
+    break-inside: avoid;
+}
+
+.note {
+    border-left: 4px solid var(--blue);
+    background: var(--light-blue);
+}
+
+.warning {
+    border-left: 4px solid var(--gold);
+    background: #fff8e8;
+}
+
+.flow {
+    display: flex;
+    gap: 2mm;
+    align-items: stretch;
+    margin: 5mm 0;
+    break-inside: avoid;
+}
+
+.flow div {
+    flex: 1;
+    padding: 4mm 2mm;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #f8fafb;
+    text-align: center;
+    font-weight: 600;
+}
+
+.flow span {
+    align-self: center;
+    color: var(--blue);
+    font-size: 16pt;
+}
+
+table {
+    width: 100%;
+    margin: 3mm 0 5mm;
+    border-collapse: collapse;
+    font-size: 9.2pt;
+}
+
+thead {
+    display: table-header-group;
+}
+
+tr {
+    break-inside: avoid;
+}
+
+th {
+    padding: 2.5mm;
+    color: white;
+    background: var(--navy);
+    text-align: left;
+    font-weight: 600;
+}
+
+td {
+    padding: 2.4mm;
+    border: 1px solid var(--line);
+    vertical-align: top;
+}
+
+tbody tr:nth-child(even) {
+    background: #f7f9fa;
+}
+
+code {
+    color: #0d5268;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 8.8pt;
+}
+
+.method {
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.tag {
+    display: inline-block;
+    margin: 0 1mm 1mm 0;
+    padding: 0.7mm 2mm;
+    border-radius: 10px;
+    color: #16465a;
+    background: #dceef3;
+    font-size: 8.2pt;
+    font-weight: 600;
+}
+
+.page-break {
+    page-break-before: always;
+}
+
+.small {
+    color: var(--muted);
+    font-size: 8.8pt;
+}
+
+.toc a {
+    color: var(--navy);
+    text-decoration: none;
+}
+
+.summary-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4mm;
+    margin: 5mm 0;
+}
+
+.summary-card {
+    padding: 4mm;
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--blue);
+    border-radius: 3px;
+    break-inside: avoid;
+}
+
+.summary-card strong {
+    display: block;
+    margin-bottom: 1mm;
+    color: var(--navy);
+}
+
+@media print {
+    html, body {
+        width: auto;
+        margin: 0;
+        background: white;
+    }
+
+    a {
+        color: inherit;
+    }
+}
